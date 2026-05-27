@@ -47,8 +47,10 @@ backup_file() {
   local file="$1"
   if [[ -f "$file" ]]; then
     local ts
+    local backup
     ts="$(date +%Y%m%d-%H%M%S)"
-    run_cmd cp "$file" "${file}.bak.${ts}"
+    backup="${file}.bak.${ts}"
+    run_cmd cp "$file" "$backup"
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
       log "Backup seria criado: $backup"
@@ -76,7 +78,13 @@ ensure_package() {
 }
 
 pick_mount_base() {
-  mapfile -t MOUNTS < <(findmnt -rn -o TARGET,FSTYPE,SOURCE | awk '$2 !~ /^(tmpfs|devtmpfs|squashfs|overlay)$/')
+  mapfile -t MOUNTS < <(
+    findmnt -rn -o TARGET,FSTYPE,SOURCE | awk '
+      $2 !~ /^(tmpfs|devtmpfs|squashfs|overlay)$/ &&
+      $1 !~ /^\/(proc|sys|dev|run|boot|snap)(\/|$)/ &&
+      $1 != "/"
+    '
+  )
 
   if [[ "${#MOUNTS[@]}" -eq 0 ]]; then
     err "Nenhum ponto de montagem adequado encontrado."
@@ -103,18 +111,36 @@ pick_mount_base() {
 }
 
 ask_share_details() {
+  local re_share='^[A-Za-z0-9._-]+$'
+  local re_user='^[a-z_][a-z0-9_-]*[$]?$'
+
   read -r -p "Nome da pasta (será criada dentro do volume base): " FOLDER_NAME
   FOLDER_NAME="${FOLDER_NAME:-compartilhado}"
+  if [[ ! "$FOLDER_NAME" =~ $re_share ]]; then
+    err "Nome de pasta inválido. Use apenas letras, números, ponto, underscore e hífen."
+    exit 1
+  fi
 
   SHARE_PATH="${BASE_PATH%/}/${FOLDER_NAME}"
 
   read -r -p "Nome do compartilhamento Samba [${FOLDER_NAME}]: " SHARE_NAME
   SHARE_NAME="${SHARE_NAME:-$FOLDER_NAME}"
+  if [[ ! "$SHARE_NAME" =~ $re_share ]]; then
+    err "Nome do compartilhamento inválido. Use apenas letras, números, ponto, underscore e hífen."
+    exit 1
+  fi
 
   while true; do
       read -r -p "Usuário Samba: " SAMBA_USER
-      [[ -n "$SAMBA_USER" ]] && break
-      err "Usuário Samba não pode ser vazio."
+      if [[ -z "$SAMBA_USER" ]]; then
+        err "Usuário Samba não pode ser vazio."
+        continue
+      fi
+      if [[ ! "$SAMBA_USER" =~ $re_user ]]; then
+        err "Usuário inválido. Exemplo válido: samba_user"
+        continue
+      fi
+      break
   done
 }
 
@@ -233,6 +259,9 @@ configure_ufw_if_enabled() {
 
   if ufw status | grep -qiE '^Status:\s*(active|ativo)'; then
     log "UFW ativo: liberando SMB."
+    run_cmd ufw allow 137/udp
+    run_cmd ufw allow 138/udp
+    run_cmd ufw allow 139/tcp
     run_cmd ufw allow 445/tcp
     run_cmd ufw status numbered
   else

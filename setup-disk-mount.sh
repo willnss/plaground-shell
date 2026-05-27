@@ -129,6 +129,11 @@ ask_mountpoint() {
 }
 
 ensure_mountpoint() {
+  [[ -z "$MOUNT_POINT" ]] && {
+    err "MOUNT_POINT não definido"
+    return 1
+  }
+
   run_cmd mkdir -p "$MOUNT_POINT"
   run_cmd chmod 755 "$MOUNT_POINT"
 }
@@ -145,7 +150,7 @@ update_fstab() {
       err "Sem alteração no fstab. Encerrando."
       exit 1
     fi
-    run_cmd sed -i'' -E "s|^[#[:space:]]*UUID=${UUID}[[:space:]].*|${entry}|" /etc/fstab
+    run_cmd sed -i -E "s|^[#[:space:]]*UUID=${UUID}[[:space:]].*|${entry}|" /etc/fstab
   elif grep -qE "^[^#].*[[:space:]]${MOUNT_POINT//\//\/}[[:space:]]" /etc/fstab; then
     err "Já existe entrada ativa para ${MOUNT_POINT} no fstab."
     exit 1

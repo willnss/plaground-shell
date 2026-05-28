@@ -2,6 +2,8 @@
 set -euo pipefail
 
 DRY_RUN=0
+LAN_CIDR_DEFAULT="192.168.0.0/16"
+LAN_CIDR="$LAN_CIDR_DEFAULT"
 
 usage() {
   cat <<USAGE
@@ -113,6 +115,7 @@ pick_mount_base() {
 ask_share_details() {
   local re_share='^[A-Za-z0-9._-]+$'
   local re_user='^[a-z_][a-z0-9_-]*[$]?$'
+  local re_cidr='^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[1-2][0-9]|3[0-2])$'
 
   read -r -p "Nome da pasta (será criada dentro do volume base): " FOLDER_NAME
   FOLDER_NAME="${FOLDER_NAME:-compartilhado}"
@@ -141,6 +144,15 @@ ask_share_details() {
         continue
       fi
       break
+  done
+
+  while true; do
+    read -r -p "CIDR da LAN para liberar no firewall [${LAN_CIDR_DEFAULT}]: " LAN_CIDR
+    LAN_CIDR="${LAN_CIDR:-$LAN_CIDR_DEFAULT}"
+    if [[ "$LAN_CIDR" =~ $re_cidr ]]; then
+      break
+    fi
+    warn "CIDR inválido. Exemplo válido: 192.168.1.0/24"
   done
 }
 
@@ -258,11 +270,11 @@ configure_ufw_if_enabled() {
   fi
 
   if ufw status | grep -qiE '^Status:\s*(active|ativo)'; then
-    log "UFW ativo: liberando SMB."
-    run_cmd ufw allow 137/udp
-    run_cmd ufw allow 138/udp
-    run_cmd ufw allow 139/tcp
-    run_cmd ufw allow 445/tcp
+    log "UFW ativo: liberando SMB para ${LAN_CIDR}."
+    run_cmd ufw allow from "$LAN_CIDR" to any port 137 proto udp
+    run_cmd ufw allow from "$LAN_CIDR" to any port 138 proto udp
+    run_cmd ufw allow from "$LAN_CIDR" to any port 139 proto tcp
+    run_cmd ufw allow from "$LAN_CIDR" to any port 445 proto tcp
     run_cmd ufw status numbered
   else
     warn "UFW está inativo. Nenhuma regra de firewall foi alterada."
@@ -312,6 +324,7 @@ main() {
   echo "  Share Samba:   [${SHARE_NAME}]"
   echo "  Caminho:       ${SHARE_PATH}"
   echo "  Usuário Samba: ${SAMBA_USER}"
+  echo "  LAN liberada:  ${LAN_CIDR}"
   echo "  Serviço smbd:  configurado"
   [[ "$DRY_RUN" -eq 1 ]] && echo "  Execução:      simulação (dry-run)"
 }
